@@ -19,13 +19,16 @@ const VERSION = 'Sep 26 · daily weather'; // shown in the preview menu, so you 
 // Always light. Set to false to follow the iPad's dark mode again.
 const LIGHT_ONLY = true;
 const dyn = (light, dark, a = 1) => (LIGHT_ONLY ? new Color(light, a) : Color.dynamic(new Color(light, a), new Color(dark, a)));
-const INK = dyn('#1a2d3f', '#eaf5ff');
-const INK_MID = dyn('#4a6a82', '#b3cde2');
-const INK_SOFT = dyn('#8aafc8', '#7f9db5');
-const ACCENT = dyn('#1f7bbf', '#7ec8f7');
-const PINK = dyn('#e46aa9', '#ff9fd0');
-const TILE = dyn('#ffffff', '#1d3752', 0.72);
+let INK = dyn('#1a2d3f', '#eaf5ff');
+let INK_MID = dyn('#4a6a82', '#b3cde2');
+let INK_SOFT = dyn('#8aafc8', '#7f9db5');
+let ACCENT = dyn('#1f7bbf', '#7ec8f7');
+let PINK = dyn('#e46aa9', '#ff9fd0');
+let TILE = dyn('#ffffff', '#1d3752', 0.72);
 const WHITE = new Color('#ffffff');
+let PILL = new Color('#1f7bbf'); // play buttons
+let TODAY_DOT = new Color('#45a8e8'); // today on the calendar
+let SPECIAL_DOT = dyn('#ffd6ec', '#5a2c48'); // special days on the calendar
 
 const F = {
   r: s => Font.regularRoundedSystemFont(s),
@@ -38,7 +41,56 @@ const F = {
   serif: s => new Font('Georgia-Italic', s),
 };
 
+// ─────────────────────────────────────────────────────────────
+//  CHRISTMAS 🎄 (only on Dec 25, then everything is exactly as before)
+// ─────────────────────────────────────────────────────────────
+// data.json "christmas.mode": auto = on while it's Dec 25 for her or for him, on = force, off = never
+let XMAS = false;
+const XART = { bg: null, frame: null };
+const XGREEN = new Color('#7fe0a0');
+const artFam = fam => (fam === 'small' ? 'small' : fam === 'medium' ? 'medium' : 'large');
+
+function isChristmas() {
+  const c = DATA.christmas || {};
+  if (c.mode === 'on') return true;
+  if (c.mode !== 'auto') return false;
+  const now = new Date();
+  const xmas = p => p.mo === 12 && p.d === 25;
+  return xmas(tzParts(now, null)) || xmas(tzParts(now, DATA.joshua.tz));
+}
+
+async function startChristmas(fam) {
+  XMAS = true;
+  INK = new Color('#fff4df'); // cream
+  INK_MID = XGREEN;
+  INK_SOFT = new Color('#fff4df', 0.72);
+  ACCENT = new Color('#ff6b6b'); // red
+  PINK = new Color('#ff9bb8');
+  TILE = new Color('#ffffff', 0.14);
+  PILL = new Color('#d92b3a');
+  TODAY_DOT = new Color('#2fae66');
+  SPECIAL_DOT = new Color('#ffffff', 0.22);
+  const f = artFam(fam);
+  try { XART.bg = await fetchCached(`${BASE}xmas/bg_${f}.jpg`, `xmas_bg_${f}.jpg`, 'image', 60 * 24 * 7); } catch (e) {}
+  try { XART.frame = await fetchCached(`${BASE}xmas/frame_${f}.png`, `xmas_frame_${f}.png`, 'image', 60 * 24 * 7); } catch (e) {}
+}
+
+// Padding, nudged down on Christmas so the string of lights has room at the top
+function setPad(w, t, l, b, r) {
+  if (XMAS) w.setPadding(t + 9, l, Math.max(b - 4, 6), r);
+  else w.setPadding(t, l, b, r);
+}
+
 function bg(w, style = 'soft') {
+  if (XMAS) {
+    // Blue sky with snow and a string of lights along the top
+    if (XART.bg) { w.backgroundImage = XART.bg; return; }
+    const x = new LinearGradient();
+    x.colors = [new Color('#2e62b8'), new Color('#143478')];
+    x.locations = [0, 1];
+    w.backgroundGradient = x;
+    return;
+  }
   const sets = {
     soft: [['#f4fbff', '#0d1b2a'], ['#cfe9ff', '#15324d']],
     blush: [['#fff5fb', '#1c1526'], ['#d9ecff', '#16283d']],
@@ -373,6 +425,8 @@ function composeBackground(img, family, fade = 0.6, focus = [0.5, 0.5], zoom = 1
     ctx.setFillColor(new Color('#0b1d30', fade * Math.pow(i / steps, 1.4)));
     ctx.fillRect(new Rect(0, start + sh * i, W, sh + 1));
   }
+  // Christmas: candy cane frame and lights on top of the photo
+  if (XMAS && XART.frame) ctx.drawImageInRect(XART.frame, new Rect(0, 0, W, H));
   return ctx.getImage();
 }
 
@@ -419,8 +473,17 @@ W.photo = async (w, fam) => {
   const set = (DATA.photoSets || {})[n] || [DATA.photos[n - 1] || DATA.photos[slot % DATA.photos.length]];
   const file = set[slot % set.length];
   const v = DATA.photoVersion || 1;
-  const img = await fetchCached(`${BASE}${file}?v=${v}`, `photo_v${v}_${file}`, 'image', 60 * 24 * 60);
-  w.backgroundImage = composeBackground(img, fam, 0, (DATA.photoFocus || {})[file], (DATA.photoZoom || {})[file]);
+  let img = null, focus = (DATA.photoFocus || {})[file];
+  // Christmas: the same photo with a Santa hat, framed so the hat stays in view
+  const hat = XMAS && ((DATA.christmas || {}).focus || {})[file];
+  if (hat) {
+    try {
+      img = await fetchCached(`${BASE}xmas/${file}?v=${v}`, `xmas_v${v}_${file}`, 'image', 60 * 24 * 7);
+      focus = hat[artFam(fam)];
+    } catch (e) { img = null; focus = (DATA.photoFocus || {})[file]; }
+  }
+  if (!img) img = await fetchCached(`${BASE}${file}?v=${v}`, `photo_v${v}_${file}`, 'image', 60 * 24 * 60);
+  w.backgroundImage = composeBackground(img, fam, 0, focus, (DATA.photoZoom || {})[file]);
   w.url = BASE;
   w.refreshAfterDate = new Date((slot + 1) * block);
   // Small widgets are one big tap target, so the button only fits medium and up
@@ -447,9 +510,24 @@ W.note = async (w, fam) => {
   const top = mid(w);
   // Dolphin on both sides; sizes kept small enough that both fit on the small widget
   const dolphin = small ? 16 : 24, gap = small ? 3 : 6;
-  if (small) w.setPadding(12, 10, 12, 10);
+  if (small) setPad(w, 12, 10, 12, 10);
   await sticker(top, dolphin, 'dolphin');
   top.addSpacer(gap);
+  if (XMAS) {
+    // MERRY CHRISTMAS (red) SOPHIE (green); two lines on the small widget so it fits
+    const who = DATA.her.name.toUpperCase();
+    if (small) {
+      const col = top.addStack();
+      col.layoutVertically();
+      col.centerAlignContent();
+      txt(col, 'MERRY CHRISTMAS', F.comic(11), ACCENT, { lines: 1, scale: 0.5, align: 'center' });
+      txt(col, who, F.comic(12), XGREEN, { lines: 1, scale: 0.5, align: 'center' });
+    } else {
+      txt(top, 'MERRY CHRISTMAS', F.comic(18), ACCENT, { lines: 1, scale: 0.5 });
+      top.addSpacer(5);
+      txt(top, who, F.comic(18), XGREEN, { lines: 1, scale: 0.5 });
+    }
+  } else
   txt(top, n.special ? 'Just For Today' : 'For You Today', F.comic(small ? 12 : 18), ACCENT, { lines: 1, scale: 0.5 });
   top.addSpacer(gap);
   await sticker(top, dolphin, 'dolphin');
@@ -686,7 +764,7 @@ W.song = async (w, fam) => {
   col.addSpacer(8);
   const pill = col.addStack();
   pill.centerAlignContent();
-  pill.backgroundColor = new Color('#1f7bbf');
+  pill.backgroundColor = PILL;
   pill.cornerRadius = 10;
   pill.setPadding(4, 10, 4, 10);
   symbol(pill, 'play.fill', 10, WHITE);
@@ -740,7 +818,7 @@ W.voice = async (w, fam) => {
   else noteRows(w, medium ? notes.slice(0, 4) : notes, 2, medium ? 11 : 12);
   w.addSpacer();
   const pill = mid(w);
-  pill.backgroundColor = new Color('#1f7bbf');
+  pill.backgroundColor = PILL;
   pill.cornerRadius = 10;
   pill.setPadding(4, 10, 4, 10);
   symbol(pill, 'play.fill', 10, WHITE);
@@ -864,8 +942,8 @@ W.calendar = async (w, fam) => {
       if (day < 1 || day > dim) continue;
       const today = day === now.getDate();
       const special = isSpecial(day);
-      if (today) c.backgroundColor = new Color('#45a8e8');
-      else if (special) c.backgroundColor = dyn('#ffd6ec', '#5a2c48');
+      if (today) c.backgroundColor = TODAY_DOT;
+      else if (special) c.backgroundColor = SPECIAL_DOT;
       txt(c, String(day), F[today || special ? 'b' : 'm'](fam === 'small' ? 8 : 10), today ? WHITE : special ? PINK : INK);
     }
   }
@@ -994,7 +1072,7 @@ W.links = async (w, fam) => {
   txt(head, 'always & forever ✦', F.script(medium ? 13 : 16), ACCENT);
   if (medium) {
     // All links in a tight 3-column grid; long names wrap instead of shrinking
-    w.setPadding(12, 14, 12, 14);
+    setPad(w, 12, 14, 12, 14);
     w.addSpacer(5);
     grid(w, DATA.links, 3, { font: 10, emoji: 12, padV: 3, padH: 7, gap: 5, rowGap: 4, lines: 2 });
     w.addSpacer();
@@ -1043,7 +1121,7 @@ function errorWidget(e) {
 
 async function build(type, fam) {
   const w = new ListWidget();
-  w.setPadding(14, 16, 14, 16);
+  setPad(w, 14, 16, 14, 16);
   w.refreshAfterDate = minutesFromNow(30);
   await W[type](w, fam);
   return w;
@@ -1074,6 +1152,7 @@ async function run(opts) {
   let widget;
   try {
     DATA = await fetchCached(`${BASE}data.json?t=${Date.now()}`, 'data.json', 'json', 0);
+    if (isChristmas()) await startChristmas(fam);
     widget = W[type] ? await build(type, fam) : helpWidget(type);
   } catch (e) {
     widget = errorWidget(e);
